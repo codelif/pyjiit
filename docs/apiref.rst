@@ -16,6 +16,9 @@ API Reference
 .. automodule:: pyjiit.exam
    :members:
 
+.. automodule:: pyjiit.marks
+   :members:
+
 .. automodule:: pyjiit.registration
    :members:
 
