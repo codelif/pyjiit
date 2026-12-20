@@ -10,7 +10,6 @@ PAYLOAD = {"instituteid": "TEST"}
 VECTORS = [
     (datetime.date(2026, 9, 23), "2023396", "0OE33AqLdJLsiqun/b7P0ebzcZlU9Zex+WARnofRJmk="),
     (datetime.date(2026, 9, 20), "2020096", "6OcujOtkGhS78wcGcPqDz/SQLWnIHprl1x2aIuWVdq8="),
-    # 2026-09-20 18:30 UTC is already 2026-09-21 00:00 in IST
     (datetime.date(2026, 9, 21), "2021196", "NFduuMZDQ4pnjC6rENqxPC3BIz9Ss0uI1lxVmttCoNg="),
     (datetime.date(2027, 1, 1), "0025117", "QaE6RaKmOSXveL+WS5Yjun1r6o39jDJ10IwjB69Hk2Q="),
 ]
