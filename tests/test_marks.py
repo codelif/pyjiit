@@ -18,14 +18,22 @@ def pdf(content):
     )
 
 
-TABLE = r"""
-0 60 100 30 re 100 60 100 30 re
+LABELS = """
+0 60 100 15 re 100 60 50 15 re 150 60 50 15 re
+BT
+1 0 0 1 110 65 Tm (OM/FM)Tj
+1 0 0 1 155 65 Tm (OW/WT)Tj
+ET
+"""
+
+TABLE = LABELS + r"""
+0 75 100 25 re 100 75 100 25 re
 0 0 100 60 re 100 0 50 60 re 150 0 50 60 re
 BT
 1 0 0 1 10 110 Tm (Enrollment No: 00123)Tj
-1 0 0 1 10 70 Tm (Subject Code)Tj
-1 0 0 1 110 80 Tm (MID TERM)Tj
-1 0 0 1 110 65 Tm (20 MARKS)Tj
+1 0 0 1 10 80 Tm (Subject Code)Tj
+1 0 0 1 110 90 Tm (MID TERM)Tj
+1 0 0 1 110 80 Tm (20 MARKS)Tj
 1 0 0 1 10 50 Tm (Programming)Tj
 1 0 0 1 10 40 Tm (Lab-)Tj
 1 0 0 1 10 30 Tm (1)Tj
@@ -59,6 +67,44 @@ class MarksTest(unittest.TestCase):
                 report = parse_marks(pdf(TABLE.replace("(A)", f"({text})")))
                 self.assertEqual(report.subjects[0].scores[0].marks, expected)
 
+    def test_column_order_per_event(self):
+        second = """
+        200 75 100 25 re 200 60 50 15 re 250 60 50 15 re
+        200 0 50 60 re 250 0 50 60 re
+        BT
+        1 0 0 1 210 80 Tm (FINAL)Tj
+        1 0 0 1 210 65 Tm (OW/WT)Tj
+        1 0 0 1 260 65 Tm (OM/FM)Tj
+        1 0 0 1 210 20 Tm (9/10)Tj
+        1 0 0 1 260 20 Tm (18/20)Tj
+        ET
+        """
+        first, last = parse_marks(pdf(TABLE + second)).subjects[0].scores
+        self.assertEqual(first.marks, {"type": "absent"})
+        self.assertEqual(last.event, "FINAL")
+        self.assertEqual(last.marks["obtained"], 18)
+        self.assertEqual(last.weighted["obtained"], 9)
+
+    def test_marks_only(self):
+        table = TABLE.removeprefix(LABELS)
+        table = table.replace("100 0 50 60 re 150 0 50 60 re", "100 0 100 60 re")
+        table = table.replace("1 0 0 1 155 20 Tm (0/ 20)Tj", "")
+        score, = parse_marks(pdf(table)).subjects[0].scores
+        self.assertEqual(score.marks, {"type": "absent"})
+        self.assertIsNone(score.weighted)
+
+    def test_equivalent_pdf_encodings(self):
+        expected = parse_marks(pdf(TABLE))
+        for old, new in [
+            ("(A)Tj", "<41>Tj"),
+            ("(0/ 20)Tj", "[(0/) 10 ( 20)]TJ"),
+            ("(0/ 20)Tj", "(0/ 2)Tj(0)Tj"),
+            ("(Enrollment No: 00123)Tj", "(Enrollment No: 00)Tj(123)Tj"),
+            ("100 0 50 60 re", "100 0 50 60 re 100 0 50 60 re"),
+        ]:
+            with self.subTest(new=new):
+                self.assertEqual(parse_marks(pdf(TABLE.replace(old, new))), expected)
+
     def test_no_data(self):
         report = parse_marks(pdf(r"BT (Subject Marks\(Event Wise\))Tj (No Data Found !!)Tj ET"))
         self.assertEqual(report.events, [])
@@ -71,9 +117,16 @@ class MarksTest(unittest.TestCase):
             b"3 0 obj\n<</Type/Page/Contents 4 0 R>>\nendobj\n"
             b"4 0 obj\n<<>>stream\n" + second + b"\nendstream\nendobj\n%%EOF",
         )
+        tree = (
+            b"5 0 obj\n<</Type/Catalog/Pages 6 0 R>>\nendobj\n"
+            b"6 0 obj\n<</Type/Pages/Kids[3 0 R 1 0 R]/Count 2>>\nendobj\n"
+        )
+        data = data.replace(b"%%EOF", tree + b"%%EOF")
         report = parse_marks(data)
         self.assertEqual(report.events, ["MID TERM 20 MARKS"])
-        self.assertEqual([s.code for s in report.subjects], ["CS101", "CS102"])
+        self.assertEqual([s.code for s in report.subjects], ["CS102", "CS101"])
+        with self.assertRaises(ValueError):
+            parse_marks(data.replace(b"Kids[3", b"Kids[6"))
 
     def test_invalid_input(self):
         cases = {
@@ -82,6 +135,7 @@ class MarksTest(unittest.TestCase):
             "truncated": pdf(TABLE)[:-40],
             "corrupt": pdf(TABLE).replace(b"stream\n", b"stream\n!", 1),
             "missing cell": pdf(TABLE.replace("150 0 50 60 re", "")),
+            "duplicate label": pdf(TABLE.replace("OW/WT", "OM/FM")),
         }
         for case, data in cases.items():
             with self.subTest(case=case), self.assertRaises(ValueError):
@@ -89,8 +143,10 @@ class MarksTest(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("KTJIIT_MARKS_DIR"), "requires ktjiit's marks fixtures")
     def test_ktjiit_reports(self):
-        files = sorted(Path(os.environ["KTJIIT_MARKS_DIR"]).glob("*.pdf"))
-        self.assertTrue(files)
+        folder = Path(os.environ["KTJIIT_MARKS_DIR"])
+        files = sorted(folder.glob("*.pdf"))
+        self.assertGreaterEqual(len(files), 14, "Incomplete ktjiit marks samples")
+        self.assertEqual({p.stem for p in files}, {p.stem for p in folder.glob("*.json")})
         for path in files:
             with self.subTest(pdf=path.name):
                 expected = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))

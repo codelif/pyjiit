@@ -156,6 +156,7 @@ can have ``{'type': 'absent'}`` for marks and
 ``{'type': 'value', 'obtained': 0.0, 'max': 20.0}`` for weightage.
 A dash is ``{'type': 'na'}``, a blank cell is ``None``, and other text is
 kept under ``raw`` with type ``other``.
+If the report only lists marks, ``score.weighted`` is ``None``.
 
 If the portal reports no data, ``report.events`` and ``report.subjects`` are empty.
 An unreadable or unrelated PDF raises ``ValueError``.
