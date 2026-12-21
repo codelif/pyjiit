@@ -14,32 +14,32 @@ def generate_local_name(date=None) -> str:
     """Returns LocalName Header required for every HTTP request sent to the server"""
     name_bytes = (pyjiit.utils.get_random_char_seq(4) + pyjiit.utils.generate_date_seq(date) + pyjiit.utils.get_random_char_seq(5)).encode()
 
-    return base64.b64encode(encrypt(name_bytes)).decode()
+    return base64.b64encode(encrypt(name_bytes, date)).decode()
 
 
 def get_crypt(key: bytes, iv: bytes):
     return AES.new(key, AES.MODE_CBC, iv)
 
-def decrypt(data: bytes) -> bytes:
-    crypt = get_crypt(generate_key(), IV)
+def decrypt(data: bytes, date=None) -> bytes:
+    crypt = get_crypt(generate_key(date), IV)
     return unpad(crypt.decrypt(data), 16)
 
-def encrypt(data: bytes) -> bytes:
-    crypt = get_crypt(generate_key(), IV)
+def encrypt(data: bytes, date=None) -> bytes:
+    crypt = get_crypt(generate_key(date), IV)
     return crypt.encrypt(pad(data, 16))
 
-def deserialize_payload(payload: str) -> dict:
+def deserialize_payload(payload: str, date=None) -> dict:
     """Returns decrypted json from payload"""
     pbytes = base64.b64decode(payload)
-    raw = decrypt(pbytes)
+    raw = decrypt(pbytes, date)
 
     return json.loads(raw)
 
 
-def serialize_payload(payload: dict) -> str:
+def serialize_payload(payload: dict, date=None) -> str:
     """Returns encrypted payload from dictionary (required while logging in)"""
     raw = json.dumps(payload, separators=(',', ':')).encode()
-    pbytes = encrypt(raw)
+    pbytes = encrypt(raw, date)
 
     return base64.b64encode(pbytes).decode()
 

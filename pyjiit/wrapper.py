@@ -1,10 +1,12 @@
 from datetime import datetime
 from pprint import pformat
 from pyjiit.encryption import serialize_payload, generate_local_name
+from pyjiit.clock import PortalClock
 from pyjiit.exam import ExamEvent
 from pyjiit.registration import Registrations
 from pyjiit.tokens import Captcha
 from pyjiit.default import CAPTCHA
+from pyjiit.utils import generate_date_seq
 from pyjiit.exceptions import APIError, LoginError, NotLoggedIn, SessionExpired, AccountAPIError
 from pyjiit.attendance import AttendanceMeta, AttendanceHeader, Semester
 
@@ -58,47 +60,84 @@ class WebportalSession:
         self.membertype = self.regdata["membertype"]
         self.name = self.regdata["name"]
 
-    def get_headers(self):
+    def get_headers(self, date=None):
         """
+        :param date: Date to build the LocalName header for (defaults to today)
         :returns: A dictionary with Authorization HTTP headers
         """
         return {
             "Authorization": f"Bearer {self.token}",
-            "LocalName": generate_local_name()
+            "LocalName": generate_local_name(date)
         }
+
+class EncryptedPayload:
+    """
+    A payload to send encrypted. It is encrypted when the request is sent, with
+    the key for the portal's current day, so a retry after a clock correction
+    re-encrypts it with the right key.
+    """
+    def __init__(self, payload: dict) -> None:
+        self.payload = payload
 
 class Webportal:
     """
     Class which implements the functionality for
     JIIT Webportal
+
+    :param clock: PortalClock tracking the portal's time (a new one by default)
     """
 
-    def __init__(self) -> None:
+    def __init__(self, clock: PortalClock = None) -> None:
         self.session = None
+        self.clock = clock or PortalClock()
 
     def __str__(self) -> str:
         return "Driver Class for JIIT Webportal"
 
-    def __hit(self, *args, **kwargs):
-        exception = APIError
+    def __send(self, method, url, authenticated, kwargs):
+        """
+        Sends one request keyed to the portal's current day, and learns the
+        portal's clock from the response.
 
-        if kwargs.get("exception"):
-            exception = kwargs["exception"]
-            kwargs.pop("exception")
-
-        if kwargs.get("authenticated"):
-            header = self.session.get_headers() # Assumes calling method is authenticated
-            kwargs.pop("authenticated")
+        :returns: (response, date sequence used for the request)
+        """
+        now = self.clock.now_ist()
+        if authenticated:
+            header = self.session.get_headers(now) # Assumes calling method is authenticated
         else:
-            header = {"LocalName": generate_local_name()}
+            header = {"LocalName": generate_local_name(now)}
 
-        if kwargs.get("headers"):
-            kwargs["headers"].update(header)
-        else:
-            kwargs["headers"] = header
+        request = dict(kwargs)
+        request["headers"] = {**(kwargs.get("headers") or {}), **header}
+        for key in ("json", "data"):
+            if isinstance(request.get(key), EncryptedPayload):
+                request[key] = serialize_payload(request[key].payload, now)
 
+        resp = requests.request(method, url, **request)
+        self.clock.observe(resp.headers.get("Date"))
+        return resp, generate_date_seq(now)
 
-        resp = requests.request(*args, **kwargs).json()
+    def __send_retrying_on_skew(self, method, url, authenticated=False, **kwargs):
+        """
+        A fresh client doesn't know the portal's clock yet. Around midnight our
+        date sequence and the portal's disagree, and the portal answers with an
+        empty body. That answer still carries a Date header, so if the corrected
+        date sequence differs from the one we used, retry once.
+        """
+        resp, used = self.__send(method, url, authenticated, kwargs)
+        if not resp.content.strip() and self.clock.date_seq() != used:
+            resp, used = self.__send(method, url, authenticated, kwargs)
+        return resp
+
+    def __hit(self, method, url, **kwargs):
+        exception = kwargs.pop("exception", None) or APIError
+        authenticated = kwargs.pop("authenticated", False)
+
+        resp = self.__send_retrying_on_skew(method, url, authenticated, **kwargs)
+        if not resp.content.strip():
+            raise exception("empty response from the portal")
+
+        resp = resp.json()
         if type(resp["status"]) is int and resp["status"] == 401:
             raise SessionExpired(resp["error"])
 
@@ -125,7 +164,7 @@ class Webportal:
             "usertype": "S",
             "captcha": captcha.payload()
         }
-        payload = serialize_payload(payload)
+        payload = EncryptedPayload(payload)
 
         resp = self.__hit("POST", API+pretoken_endpoint, data=payload, exception=LoginError)
 
@@ -134,7 +173,7 @@ class Webportal:
 
         payload['Modulename'] = 'STUDENTMODULE'
         payload['passwordotpvalue'] = password
-        payload = serialize_payload(payload)
+        payload = EncryptedPayload(payload)
 
         resp = self.__hit("POST", API+token_endpoint, data=payload, exception=LoginError)
 
@@ -219,7 +258,7 @@ class Webportal:
             "registrationid": semester.registration_id,
             "stynumber": header.stynumber
         }
-        payload = serialize_payload(payload)
+        payload = EncryptedPayload(payload)
 
         resp = self.__hit("POST", API+ENDPOINT, json=payload, authenticated=True)
 
@@ -256,7 +295,7 @@ class Webportal:
             "instituteid": self.session.instituteid,
             "studentid": self.session.memberid
         }
-        payload = serialize_payload(payload)
+        payload = EncryptedPayload(payload)
         #meow
 
         resp = self.__hit("POST", API+ENDPOINT, json=payload, authenticated=True)
@@ -277,7 +316,7 @@ class Webportal:
             "studentid": self.session.memberid,
             "registrationid": semester.registration_id
         }
-        payload = serialize_payload(payload)
+        payload = EncryptedPayload(payload)
 
         resp = self.__hit("POST", API+ENDPOINT, json=payload, authenticated=True)
 
@@ -297,7 +336,7 @@ class Webportal:
             "instituteid": self.session.instituteid,
             "memberid": self.session.memberid
         }
-        payload = serialize_payload(payload)
+        payload = EncryptedPayload(payload)
 
         resp = self.__hit("POST", API+ENDPOINT, json=payload, authenticated=True)
 
@@ -316,7 +355,7 @@ class Webportal:
             "instituteid": self.session.instituteid,
             "registationid": semester.registration_id # not a typo
         }
-        payload = serialize_payload(payload)
+        payload = EncryptedPayload(payload)
 
         resp = self.__hit("POST", API+ENDPOINT, json=payload, authenticated=True)
 
@@ -336,7 +375,7 @@ class Webportal:
             "registrationid": exam_event.registration_id,
             "exameventid": exam_event.exam_event_id
         }
-        payload = serialize_payload(payload)
+        payload = EncryptedPayload(payload)
 
         resp = self.__hit("POST", API+ENDPOINT, json=payload, authenticated=True)
 
@@ -354,7 +393,7 @@ class Webportal:
             "instituteid": self.session.instituteid,
             "memberid": self.session.memberid
         }
-        payload = serialize_payload(payload)
+        payload = EncryptedPayload(payload)
 
         resp = self.__hit("POST", API+ENDPOINT, json=payload, authenticated=True)
 
@@ -373,9 +412,8 @@ class Webportal:
             f"{semester.registration_code}"
         )
         url = API + ENDPOINT
-        headers = self.session.get_headers() 
 
-        response = requests.get(url, headers=headers, stream=True)
+        response = self.__send_retrying_on_skew("GET", url, authenticated=True, stream=True)
         if response.status_code == 200:
             return response.content
         else:
@@ -391,7 +429,7 @@ class Webportal:
         payload = {
             "instituteid": self.session.instituteid,
                    }
-        payload = serialize_payload(payload)
+        payload = EncryptedPayload(payload)
         
         resp = self.__hit("POST", API+ENDPOINT, json=payload, authenticated=True)
 
@@ -408,7 +446,7 @@ class Webportal:
         payload = {
             "instituteid": self.session.instituteid
         }
-        payload = serialize_payload(payload)
+        payload = EncryptedPayload(payload)
         resp = self.__hit("POST", API+ENDPOINT, json=payload, authenticated=True)
         program_id = resp["response"]["studentinfo"]["programid"]
         branch_id = resp["response"]["studentinfo"]["branchid"]        
@@ -431,7 +469,7 @@ class Webportal:
             "programid": program_id,
             "registrationid": semester.registration_id
         }
-        payload = serialize_payload(payload)
+        payload = EncryptedPayload(payload)
         resp = self.__hit("POST", API+ENDPOINT, json=payload, authenticated=True)
         return resp["response"]
     
@@ -448,7 +486,7 @@ class Webportal:
             "studentid": self.session.memberid,
             "stynumber": stynumber
         }
-        payload = serialize_payload(payload)
+        payload = EncryptedPayload(payload)
         resp = self.__hit("POST", API+ENDPOINT, json=payload, authenticated=True)
         return resp["response"]
     
@@ -466,7 +504,7 @@ class Webportal:
             "instituteid": self.session.instituteid,
             "studentid": self.session.memberid,
         }
-        enc_payload = serialize_payload(payload_dict)
+        enc_payload = EncryptedPayload(payload_dict)
         resp = self.__hit("POST", API + ENDPOINT, json=enc_payload, authenticated=True)
         return resp["response"]
 
@@ -498,6 +536,6 @@ class Webportal:
             "clientid": self.session.clientid,
             "registrationid": semester.registration_id,
         }
-        payload = serialize_payload(payload_dict)
+        payload = EncryptedPayload(payload_dict)
         resp = self.__hit("POST", API + ENDPOINT, json=payload, authenticated=True)
         return resp["response"]
