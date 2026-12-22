@@ -18,30 +18,29 @@ def pdf(content):
     )
 
 
-LABELS = """
-0 60 100 15 re 100 60 50 15 re 150 60 50 15 re
-BT
-1 0 0 1 110 65 Tm (OM/FM)Tj
-1 0 0 1 155 65 Tm (OW/WT)Tj
-ET
-"""
+def cell(x, y, width, height, *lines):
+    commands = [f"{x} {y} {width} {height} re"]
+    for i, line in enumerate(lines, start=1):
+        text = line.replace("\\", "\\\\").replace("(", r"\(").replace(")", r"\)")
+        baseline = y + height - 10 * i
+        commands.append(f"BT 1 0 0 1 {x + 5} {baseline} Tm ({text})Tj ET")
+    return "\n".join(commands) + "\n"
 
-TABLE = LABELS + r"""
-0 75 100 25 re 100 75 100 25 re
-0 0 100 60 re 100 0 50 60 re 150 0 50 60 re
-BT
-1 0 0 1 10 110 Tm (Enrollment No: 00123)Tj
-1 0 0 1 10 80 Tm (Subject Code)Tj
-1 0 0 1 110 90 Tm (MID TERM)Tj
-1 0 0 1 110 80 Tm (20 MARKS)Tj
-1 0 0 1 10 50 Tm (Programming)Tj
-1 0 0 1 10 40 Tm (Lab-)Tj
-1 0 0 1 10 30 Tm (1)Tj
-1 0 0 1 10 20 Tm (\(CS101\))Tj
-1 0 0 1 110 20 Tm (A)Tj
-1 0 0 1 155 20 Tm (0/ 20)Tj
-ET
-"""
+
+BASE_TABLE = (
+    "BT 1 0 0 1 10 110 Tm (Enrollment No: 00123)Tj ET\n"
+    + cell(0, 75, 100, 25, "Subject Code")
+    + cell(100, 75, 100, 25, "MID TERM", "20 MARKS")
+    + cell(0, 0, 100, 60, "Programming", "Lab-", "1", "(CS101)")
+)
+TABLE = (
+    BASE_TABLE
+    + cell(0, 60, 100, 15)
+    + cell(100, 60, 50, 15, "OM/FM")
+    + cell(150, 60, 50, 15, "OW/WT")
+    + cell(100, 0, 50, 60, "A")
+    + cell(150, 0, 50, 60, "0/ 20")
+)
 
 
 class MarksTest(unittest.TestCase):
@@ -68,17 +67,13 @@ class MarksTest(unittest.TestCase):
                 self.assertEqual(report.subjects[0].scores[0].marks, expected)
 
     def test_column_order_per_event(self):
-        second = """
-        200 75 100 25 re 200 60 50 15 re 250 60 50 15 re
-        200 0 50 60 re 250 0 50 60 re
-        BT
-        1 0 0 1 210 80 Tm (FINAL)Tj
-        1 0 0 1 210 65 Tm (OW/WT)Tj
-        1 0 0 1 260 65 Tm (OM/FM)Tj
-        1 0 0 1 210 20 Tm (9/10)Tj
-        1 0 0 1 260 20 Tm (18/20)Tj
-        ET
-        """
+        second = (
+            cell(200, 75, 100, 25, "FINAL")
+            + cell(200, 60, 50, 15, "OW/WT")
+            + cell(250, 60, 50, 15, "OM/FM")
+            + cell(200, 0, 50, 60, "9/10")
+            + cell(250, 0, 50, 60, "18/20")
+        )
         first, last = parse_marks(pdf(TABLE + second)).subjects[0].scores
         self.assertEqual(first.marks, {"type": "absent"})
         self.assertEqual(last.event, "FINAL")
@@ -86,9 +81,7 @@ class MarksTest(unittest.TestCase):
         self.assertEqual(last.weighted["obtained"], 9)
 
     def test_marks_only(self):
-        table = TABLE.removeprefix(LABELS)
-        table = table.replace("100 0 50 60 re 150 0 50 60 re", "100 0 100 60 re")
-        table = table.replace("1 0 0 1 155 20 Tm (0/ 20)Tj", "")
+        table = BASE_TABLE + cell(100, 0, 100, 60, "A")
         score, = parse_marks(pdf(table)).subjects[0].scores
         self.assertEqual(score.marks, {"type": "absent"})
         self.assertIsNone(score.weighted)
