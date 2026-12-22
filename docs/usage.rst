@@ -135,6 +135,32 @@ We first get semester list and call the method with semester of choice.
 
 The method :code:`get_registered_subjects_and_faculties` returns an instance of :code:`Registrations` class. 
 
+Reading marks
+-------------
+
+After logging in, pass the PDF bytes from ``download_marks`` to ``parse_marks``.
+You can also read a saved PDF without making another portal request.
+
+.. code-block:: python
+
+   from pyjiit.marks import parse_marks
+
+   semester = w.get_semesters_for_marks()[0]
+   report = parse_marks(w.download_marks(semester))
+   for subject in report.subjects:
+       for score in subject.scores:
+           print(subject.code, score.event, score.marks, score.weighted)
+
+Each event has separate marks and weightage. For example, an absent student
+can have ``{'type': 'absent'}`` for marks and
+``{'type': 'value', 'obtained': 0.0, 'max': 20.0}`` for weightage.
+A dash is ``{'type': 'na'}``, a blank cell is ``None``, and other text is
+kept under ``raw`` with type ``other``.
+If the report only lists marks, ``score.weighted`` is ``None``.
+
+If the portal reports no data, ``report.events`` and ``report.subjects`` are empty.
+An unreadable or unrelated PDF raises ``ValueError``.
+
 Exception Handling
 ------------------
 
