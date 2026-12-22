@@ -14,7 +14,7 @@ def generate_local_name(date=None) -> str:
     """Returns LocalName Header required for every HTTP request sent to the server"""
     name_bytes = (pyjiit.utils.get_random_char_seq(4) + pyjiit.utils.generate_date_seq(date) + pyjiit.utils.get_random_char_seq(5)).encode()
 
-    return base64.b64encode(encrypt(name_bytes)).decode()
+    return base64.b64encode(encrypt(name_bytes, date)).decode()
 
 
 def get_crypt(key: bytes, iv: bytes):
