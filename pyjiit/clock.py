@@ -1,9 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
-from pyjiit.utils import generate_date_seq
-
-IST = timezone(timedelta(hours=5, minutes=30), "IST")
+from pyjiit.utils import IST, generate_date_seq
 
 
 class PortalClock:
