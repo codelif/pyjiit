@@ -75,7 +75,11 @@ def ist(*args) -> datetime:
 
 def make_portal(monkeypatch, machine_now: datetime):
     portal = FakePortal(machine_now)
-    monkeypatch.setattr(wrapper.requests, "request", portal.request)
+    monkeypatch.setattr(
+        wrapper.requests.Session,
+        "request",
+        lambda self, method, url, **kwargs: portal.request(method, url, **kwargs),
+    )
     webportal = Webportal(clock=PortalClock(system=lambda: portal.machine_now))
     return portal, webportal
 

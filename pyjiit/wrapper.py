@@ -7,16 +7,75 @@ from pyjiit.registration import Registrations
 from pyjiit.tokens import Captcha
 from pyjiit.default import CAPTCHA
 from pyjiit.utils import generate_date_seq
-from pyjiit.exceptions import APIError, LoginError, NotLoggedIn, SessionExpired, AccountAPIError
+from pyjiit.exceptions import (
+    APIError, LoginError, NotLoggedIn, SessionExpired, AccountAPIError,
+    Forbidden, ServerUnavailable, ServerError, EmptyResponse, Malformed,
+    NetworkError, Untrusted,
+)
 from pyjiit.attendance import AttendanceMeta, AttendanceHeader, Semester
 
 from functools import wraps
 import requests
 import json
 import base64
+import time
 
 
 API = "https://webportal.jiit.ac.in:6011/StudentPortalAPI"
+# (connect, read) timeout in seconds, same shape as the portal's retry window
+DEFAULT_TIMEOUT = (15, 45)
+# delays before retrying a transient failure on a read
+RETRY_DELAYS = (0.5, 1.5)
+
+
+def _error_text(resp) -> str:
+    """Best-effort error text from a portal error response."""
+    data = None
+    try:
+        data = resp.json()
+    except Exception:
+        pass
+    if isinstance(data, dict):
+        status = data.get("status")
+        if isinstance(status, dict):
+            errors = _extract_errors(status)
+            if errors:
+                return "; ".join(errors)
+        for key in ("error", "message", "detail"):
+            value = data.get(key)
+            if isinstance(value, str) and value:
+                return value
+    text = getattr(resp, "text", "") or ""
+    return text.strip()[:300]
+
+
+def _extract_errors(status: dict) -> list:
+    """Read the status.errors list, which may hold strings or objects."""
+    errors = status.get("errors")
+    if errors is None:
+        error = status.get("error")
+        if isinstance(error, str) and error:
+            return [error]
+        return []
+    if isinstance(errors, str):
+        return [errors]
+    if not isinstance(errors, list):
+        return [str(errors)]
+    result = []
+    for item in errors:
+        if isinstance(item, str):
+            result.append(item)
+        elif isinstance(item, dict):
+            for key in ("message", "error", "detail", "description"):
+                value = item.get(key)
+                if isinstance(value, str) and value:
+                    result.append(value)
+                    break
+            else:
+                result.append(str(item))
+        elif item is not None:
+            result.append(str(item))
+    return result
 
 def authenticated(method):
     """
@@ -87,9 +146,12 @@ class Webportal:
     :param clock: PortalClock tracking the portal's time (a new one by default)
     """
 
-    def __init__(self, clock: PortalClock = None) -> None:
+    def __init__(self, clock: PortalClock = None, timeout=DEFAULT_TIMEOUT, retry_delays=RETRY_DELAYS) -> None:
         self.session = None
         self.clock = clock or PortalClock()
+        self.timeout = timeout
+        self.retry_delays = tuple(retry_delays)
+        self._http = requests.Session()
 
     def __str__(self) -> str:
         return "Driver Class for JIIT Webportal"
@@ -109,11 +171,17 @@ class Webportal:
 
         request = dict(kwargs)
         request["headers"] = {**(kwargs.get("headers") or {}), **header}
+        request.setdefault("timeout", self.timeout)
         for key in ("json", "data"):
             if isinstance(request.get(key), EncryptedPayload):
                 request[key] = serialize_payload(request[key].payload, now)
 
-        resp = requests.request(method, url, **request)
+        try:
+            resp = self._http.request(method, url, **request)
+        except requests.exceptions.SSLError as exc:
+            raise Untrusted(str(exc)) from exc
+        except requests.exceptions.RequestException as exc:
+            raise NetworkError(str(exc)) from exc
         self.clock.observe(resp.headers.get("Date"))
         return resp, generate_date_seq(now)
 
@@ -129,22 +197,68 @@ class Webportal:
             resp, used = self.__send(method, url, authenticated, kwargs)
         return resp
 
+    def __http_errors(self, resp):
+        """Map HTTP-level failures to explicit exceptions."""
+        code = resp.status_code
+        shape = f"{resp.headers.get('Content-Type', 'no type')}, {len(resp.content)} bytes"
+        if code == 401:
+            raise SessionExpired(_error_text(resp) or "session expired")
+        if code == 403:
+            raise Forbidden(_error_text(resp) or "forbidden")
+        if code >= 500:
+            data = None
+            try:
+                data = resp.json()
+            except Exception:
+                pass
+            if isinstance(data, dict) and not isinstance(data.get("status"), dict):
+                error = data.get("error") if isinstance(data.get("error"), str) else None
+                detail = data.get("message") or data.get("detail")
+                detail = detail if isinstance(detail, str) else None
+                raise ServerError(code, shape, error, detail)
+            raise ServerUnavailable(code, shape)
+
+    def __unwrap(self, resp, exception):
+        self.__http_errors(resp)
+        code = resp.status_code
+        if not resp.content.strip():
+            if code >= 400:
+                raise exception(f"HTTP {code} with empty response from the portal")
+            raise EmptyResponse()
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise Malformed(f"not an envelope (http {code})") from exc
+        if not isinstance(data, dict):
+            raise Malformed(f"not an envelope (http {code})")
+
+        status = data.get("status")
+        if type(status) is int and status == 401:
+            raise SessionExpired(data.get("error", "session expired"))
+        if code >= 400 and not isinstance(status, dict):
+            raise Malformed(f"not an envelope (http {code})")
+        if isinstance(status, dict):
+            if status.get("responseStatus") != "Success" or code >= 400:
+                errors = _extract_errors(status)
+                message = "; ".join(errors) if errors else "status:\n" + pformat(status)
+                raise exception(message)
+        elif status is not None:
+            raise Malformed(f"not an envelope (http {code})")
+        return data
+
     def __hit(self, method, url, **kwargs):
         exception = kwargs.pop("exception", None) or APIError
         authenticated = kwargs.pop("authenticated", False)
 
-        resp = self.__send_retrying_on_skew(method, url, authenticated, **kwargs)
-        if not resp.content.strip():
-            raise exception("empty response from the portal")
-
-        resp = resp.json()
-        if type(resp["status"]) is int and resp["status"] == 401:
-            raise SessionExpired(resp["error"])
-
-        if resp["status"]["responseStatus"] != "Success":
-            raise exception("status:\n"+pformat(resp["status"]))
-
-        return resp
+        delays = self.retry_delays if method.upper() in ("GET", "HEAD") else ()
+        for attempt in range(len(delays) + 1):
+            try:
+                resp = self.__send_retrying_on_skew(method, url, authenticated, **kwargs)
+                return self.__unwrap(resp, exception)
+            except (ServerUnavailable, NetworkError) as exc:
+                if isinstance(exc, Untrusted) or attempt >= len(delays):
+                    raise
+                time.sleep(delays[attempt])
 
 
     def student_login(self, username: str, password: str, captcha: Captcha) -> WebportalSession:
@@ -413,11 +527,20 @@ class Webportal:
         )
         url = API + ENDPOINT
 
-        response = self.__send_retrying_on_skew("GET", url, authenticated=True, stream=True)
-        if response.status_code == 200:
-            return response.content
-        else:
-            raise APIError(f"Failed to download marks PDF: {response.status_code} {response.text}")
+        delays = self.retry_delays
+        for attempt in range(len(delays) + 1):
+            try:
+                response = self.__send_retrying_on_skew("GET", url, authenticated=True, stream=True)
+                self.__http_errors(response)
+                if response.status_code == 200:
+                    if not response.content.strip():
+                        raise EmptyResponse()
+                    return response.content
+                raise APIError(f"Failed to download marks PDF: {response.status_code} {response.text}")
+            except (ServerUnavailable, NetworkError) as exc:
+                if isinstance(exc, Untrusted) or attempt >= len(delays):
+                    raise
+                time.sleep(delays[attempt])
 
     @authenticated
     def get_semesters_for_grade_card(self):
