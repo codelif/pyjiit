@@ -153,6 +153,7 @@ class TestMidnightRetry:
 
     def test_retries_only_once(self, monkeypatch):
         portal, webportal = make_portal(monkeypatch, self.MIDNIGHT)
+        webportal.retry_delays = ()  # isolate the midnight retry from empty-response retries
         monkeypatch.setattr(portal, "accepts", lambda kwargs: False)  # portal never answers
 
         with pytest.raises(APIError, match="empty response"):
@@ -162,6 +163,7 @@ class TestMidnightRetry:
     def test_empty_answer_midday_is_not_retried(self, monkeypatch):
         # same day on both clocks, so a retry wouldn't change anything
         portal, webportal = make_portal(monkeypatch, ist(2026, 12, 21, 13, 0, 0))
+        webportal.retry_delays = ()  # isolate the midnight retry from empty-response retries
         monkeypatch.setattr(portal, "accepts", lambda kwargs: False)
 
         with pytest.raises(APIError, match="empty response"):

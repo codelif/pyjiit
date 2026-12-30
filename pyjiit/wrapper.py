@@ -180,6 +180,10 @@ class Webportal:
             resp = self._http.request(method, url, **request)
         except requests.exceptions.SSLError as exc:
             raise Untrusted(str(exc)) from exc
+        except requests.exceptions.Timeout as exc:
+            error = NetworkError(str(exc))
+            error.timeout = True
+            raise error from exc
         except requests.exceptions.RequestException as exc:
             raise NetworkError(str(exc)) from exc
         self.clock.observe(resp.headers.get("Date"))
@@ -211,7 +215,10 @@ class Webportal:
                 data = resp.json()
             except Exception:
                 pass
-            if isinstance(data, dict) and not isinstance(data.get("status"), dict):
+            if isinstance(data, dict) and isinstance(data.get("status"), dict):
+                # A real portal envelope: unwrap it like a 4xx so its errors survive.
+                return
+            if isinstance(data, dict):
                 error = data.get("error") if isinstance(data.get("error"), str) else None
                 detail = data.get("message") or data.get("detail")
                 detail = detail if isinstance(detail, str) else None
@@ -249,14 +256,19 @@ class Webportal:
     def __hit(self, method, url, **kwargs):
         exception = kwargs.pop("exception", None) or APIError
         authenticated = kwargs.pop("authenticated", False)
+        retry = kwargs.pop("retry", True)
 
-        delays = self.retry_delays if method.upper() in ("GET", "HEAD") else ()
+        delays = self.retry_delays if retry else ()
         for attempt in range(len(delays) + 1):
             try:
                 resp = self.__send_retrying_on_skew(method, url, authenticated, **kwargs)
                 return self.__unwrap(resp, exception)
-            except (ServerUnavailable, NetworkError) as exc:
-                if isinstance(exc, Untrusted) or attempt >= len(delays):
+            except (ServerUnavailable, NetworkError, EmptyResponse) as exc:
+                if (
+                    isinstance(exc, Untrusted)
+                    or getattr(exc, "timeout", False)
+                    or attempt >= len(delays)
+                ):
                     raise
                 time.sleep(delays[attempt])
 
@@ -280,7 +292,7 @@ class Webportal:
         }
         payload = EncryptedPayload(payload)
 
-        resp = self.__hit("POST", API+pretoken_endpoint, data=payload, exception=LoginError)
+        resp = self.__hit("POST", API+pretoken_endpoint, data=payload, exception=LoginError, retry=False)
 
         payload = resp["response"]
         payload.pop("rejectedData")
@@ -289,7 +301,7 @@ class Webportal:
         payload['passwordotpvalue'] = password
         payload = EncryptedPayload(payload)
 
-        resp = self.__hit("POST", API+token_endpoint, data=payload, exception=LoginError)
+        resp = self.__hit("POST", API+token_endpoint, data=payload, exception=LoginError, retry=False)
 
         self.session = WebportalSession(resp['response'])
 
@@ -394,7 +406,7 @@ class Webportal:
             "confirmpassword": new_pswd
         }
 
-        resp = self.__hit("POST", API+ENDPOINT, json=payload, authenticated=True, exception=AccountAPIError)
+        resp = self.__hit("POST", API+ENDPOINT, json=payload, authenticated=True, exception=AccountAPIError, retry=False)
 
 
     @authenticated
@@ -530,15 +542,19 @@ class Webportal:
         delays = self.retry_delays
         for attempt in range(len(delays) + 1):
             try:
-                response = self.__send_retrying_on_skew("GET", url, authenticated=True, stream=True)
+                response = self.__send_retrying_on_skew("GET", url, authenticated=True)
                 self.__http_errors(response)
                 if response.status_code == 200:
                     if not response.content.strip():
                         raise EmptyResponse()
                     return response.content
                 raise APIError(f"Failed to download marks PDF: {response.status_code} {response.text}")
-            except (ServerUnavailable, NetworkError) as exc:
-                if isinstance(exc, Untrusted) or attempt >= len(delays):
+            except (ServerUnavailable, NetworkError, EmptyResponse) as exc:
+                if (
+                    isinstance(exc, Untrusted)
+                    or getattr(exc, "timeout", False)
+                    or attempt >= len(delays)
+                ):
                     raise
                 time.sleep(delays[attempt])
 
