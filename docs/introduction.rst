@@ -21,7 +21,6 @@ Features
 Roadmap
 -------
 
-* :code:`Webportal` instantiation with :code:`WebportalSession` (for cached sessions)
 * Cover more endpoints
 * Drink water
 * Sleep more than 2 hours in a day

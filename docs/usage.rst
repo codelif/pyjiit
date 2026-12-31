@@ -52,6 +52,29 @@ But in practice, the captcha is not really tied to any state with your IP, so yo
 So there is a premade CAPTCHA object in :code:`pyjiit.default`, which can be used while logging in
 
 
+Saving a session
+----------------
+
+.. code-block:: Python
+
+  import json
+  from pyjiit import Webportal
+  from pyjiit.wrapper import WebportalSession
+
+  # after logging in
+  saved = json.dumps(w.session.to_dict())
+
+  # later, without logging in again
+  w = Webportal(session=WebportalSession.from_dict(json.loads(saved)))
+
+.. warning::
+
+   A saved session is a credential: anyone who has it can use your account until it expires.
+   Keep it in your system's keyring or in a file only you can read, and never commit or share it.
+
+A restored session still expires. When a call raises :code:`SessionExpired`, log in again.
+
+
 Changing the password
 ---------------------
 

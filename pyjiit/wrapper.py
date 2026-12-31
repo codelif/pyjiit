@@ -1,7 +1,7 @@
 from datetime import datetime
 from pprint import pformat
 from pyjiit.encryption import serialize_payload, generate_local_name
-from pyjiit.clock import PortalClock
+from pyjiit.clock import IST, PortalClock
 from pyjiit.exam import ExamEvent
 from pyjiit.registration import Registrations
 from pyjiit.tokens import Captcha
@@ -41,7 +41,7 @@ class WebportalSession:
     """
     Class which contains session cookies for JIIT Webportal
     """
-    def __init__(self, resp: dict) -> None:
+    def __init__(self, resp: dict, now: datetime = None) -> None:
         self.raw_response = resp
         self.regdata: dict = resp['regdata']
 
@@ -53,12 +53,61 @@ class WebportalSession:
         self.userid: str = self.regdata['userid']
 
         self.token: str = self.regdata['token']
-        expiry_timestamp = json.loads(base64.b64decode(self.token.split(".")[1]))['exp']
+        claims = self.token.split(".")[1]
+        claims += "=" * (-len(claims) % 4)
+        expiry_timestamp = json.loads(base64.urlsafe_b64decode(claims))['exp']
         self.expiry = datetime.fromtimestamp(expiry_timestamp)
 
         self.clientid = self.regdata["clientid"]
         self.membertype = self.regdata["membertype"]
         self.name = self.regdata["name"]
+        self.username = self.regdata.get("Username", "")
+        self.enrollmentno = self.regdata.get("enrollmentno", "")
+
+        now = now or datetime.now(IST)
+        self.token_date = now.strftime("%a %b %d %Y %H:%M:%S GMT+0530 (India Standard Time)")
+        self.obtained_at = int(now.timestamp() * 1000)
+
+    def to_dict(self) -> dict:
+        """
+        :returns: A JSON-friendly dictionary to save. It holds the login token,
+            so store it like a password
+        """
+        return {
+            "token": self.token,
+            "username": self.username,
+            "instituteId": self.instituteid,
+            "instituteName": self.institute,
+            "clientId": self.clientid,
+            "memberId": self.memberid,
+            "userId": self.userid,
+            "enrollmentNo": self.enrollmentno,
+            "name": self.name,
+            "memberType": self.membertype,
+            "tokenDate": self.token_date,
+            "obtainedAt": self.obtained_at,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "WebportalSession":
+        """
+        :param data: A dictionary made by to_dict
+        :returns: The saved WebportalSession
+        """
+        session = cls({"regdata": {
+            "token": data["token"],
+            "Username": data["username"],
+            "institutelist": [{"label": data["instituteName"], "value": data["instituteId"]}],
+            "clientid": data["clientId"],
+            "memberid": data["memberId"],
+            "userid": data["userId"],
+            "enrollmentno": data["enrollmentNo"],
+            "name": data["name"],
+            "membertype": data["memberType"],
+        }})
+        session.token_date = data["tokenDate"]
+        session.obtained_at = data["obtainedAt"]
+        return session
 
     def get_headers(self, date=None):
         """
@@ -85,10 +134,11 @@ class Webportal:
     JIIT Webportal
 
     :param clock: PortalClock tracking the portal's time (a new one by default)
+    :param session: A saved WebportalSession, to skip logging in
     """
 
-    def __init__(self, clock: PortalClock = None) -> None:
-        self.session = None
+    def __init__(self, clock: PortalClock = None, session: WebportalSession = None) -> None:
+        self.session = session
         self.clock = clock or PortalClock()
 
     def __str__(self) -> str:
@@ -177,7 +227,7 @@ class Webportal:
 
         resp = self.__hit("POST", API+token_endpoint, data=payload, exception=LoginError)
 
-        self.session = WebportalSession(resp['response'])
+        self.session = WebportalSession(resp['response'], self.clock.now_ist())
 
         return self.session
 
