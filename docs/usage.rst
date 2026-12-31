@@ -30,26 +30,98 @@ pretty self-explanatory ig
 Logging in
 ----------
 
+Students sign in to the portal with Google, and Google only allows that on the portal's own
+site. So the sign-in happens in your browser, and a small userscript hands the session to
+your program.
+
+**Once per browser:**
+
+1. Install a userscript manager: `Violentmonkey <https://violentmonkey.github.io/>`_ (Firefox,
+   Edge, Chromium) or `Tampermonkey <https://www.tampermonkey.net/>`_.
+2. In Chrome and other Chromium browsers, open the manager's page under ``chrome://extensions``
+   and turn on *Allow User Scripts* (in older versions, *Developer mode*).
+3. Open `pyjiit-login.user.js
+   <https://raw.githubusercontent.com/codelif/pyjiit/main/userscript/pyjiit-login.user.js>`_
+   and confirm the installation.
+
+**Then, in your program:**
+
 .. code-block:: Python
 
   from pyjiit import Webportal
-  from pyjiit.default import CAPTCHA
-
 
   w = Webportal()
-  s = w.student_login("username", "password", CAPTCHA)
+  w.google_login()
   print(w.session.clientid)
 
   # Output:
   # JAYPEE
 
+:code:`google_login` opens a page in your default browser and waits for you to sign in, for
+3 minutes unless you pass another ``timeout``. The first time, click *Continue with Google* and
+choose your college account. After that it's usually silent: the page opens, signs in and
+closes by itself.
 
-This calls the :code:`student_login` method with username, password and CAPTCHA
+It raises :code:`LoginError` if no sign-in arrives in time. The browser that opens must be the
+one with the userscript; on Linux, ``xdg-settings get default-web-browser`` shows which it is,
+and the ``BROWSER`` environment variable overrides it for one program, e.g.
+``BROWSER=firefox python my_program.py``. The browser has to run on the same computer as your
+program.
 
-The login method needs the Captcha object as well to defend against bots.
-But in practice, the captcha is not really tied to any state with your IP, so you can send any prefilled captcha and woohoo!!
+When the session expires
+~~~~~~~~~~~~~~~~~~~~~~~~
 
-So there is a premade CAPTCHA object in :code:`pyjiit.default`, which can be used while logging in
+A session lasts about 2 hours. After that, calls raise :code:`SessionExpired`; sign in again on
+the same object:
+
+.. code-block:: Python
+
+  from pyjiit.exceptions import SessionExpired
+
+  try:
+      meta = w.get_attendance_meta()
+  except SessionExpired:
+      w.google_login()
+      meta = w.get_attendance_meta()
+
+Google asks for a click instead of signing in silently if
+
+- you are signed out of Google in that browser, or haven't signed in this way before,
+- the last silent sign-in was less than about 10 minutes ago,
+- third-party sign-in or third-party cookies are blocked. Firefox and Brave do this by default,
+  so you may need the click every time there,
+- you chose *Use a different account*, or the portal refused the last one.
+
+The button is always on the page, so in those cases it's one click.
+
+The session is only kept in memory. Treat it like a password: whoever has it can use your portal
+account until it expires.
+
+Without the userscript
+~~~~~~~~~~~~~~~~~~~~~~
+
+You can also copy the session by hand, from any browser:
+
+1. Open the `portal <https://webportal.jiit.ac.in:6011/studentportal/>`_, then the developer
+   tools (F12), and select *Network*.
+2. Sign in with Google.
+3. Select the ``generate-token-google-signin`` request (the ``POST``), and copy its *Response*.
+4. Save it to a file and load it:
+
+.. code-block:: Python
+
+  from pathlib import Path
+  from pyjiit import Webportal
+
+  w = Webportal.from_login_response(Path("login.json").read_text())
+
+Delete the file afterwards.
+
+Captcha login
+~~~~~~~~~~~~~
+
+:code:`student_login`, which takes a username, password and captcha, no longer works for
+students.
 
 
 Saving a session
@@ -80,12 +152,8 @@ Changing the password
 
 .. code-block:: Python
 
-  from pyjiit import Webportal
-  from pyjiit.default import CAPTCHA
+  # instantiate w = Webportal() and login before this
 
-
-  w = Webportal()
-  w.student_login("username", "password", CAPTCHA)
   w.set_password("password", "password_strong")
 
 As usual we login and use the required method
@@ -187,7 +255,7 @@ An unreadable or unrelated PDF raises ``ValueError``.
 Exception Handling
 ------------------
 
-There several exceptions that might be raised during the use of the API. One such exception is :code:`NotLoggedIn`, which is raised when you try to call a method on :code:`Webportal`, which needs authorization (student_login). Like calling :code:`get_student_bank_info` before :code:`student_login` is first called.
+There several exceptions that might be raised during the use of the API. One such exception is :code:`NotLoggedIn`, which is raised when you try to call a method on :code:`Webportal`, which needs you to be logged in. Like calling :code:`get_student_bank_info` before :code:`google_login`.
 
 
 There are many more uses of the API, refer to next section for full API reference.

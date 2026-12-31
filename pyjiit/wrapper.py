@@ -3,6 +3,7 @@ from pprint import pformat
 from pyjiit.encryption import serialize_payload, generate_local_name
 from pyjiit.clock import IST, PortalClock
 from pyjiit.exam import ExamEvent
+from pyjiit.login import browser_login, parse_login_response, token_expiry
 from pyjiit.registration import Registrations
 from pyjiit.tokens import Captcha
 from pyjiit.default import CAPTCHA
@@ -166,6 +167,28 @@ class WebportalSession:
         }})
         session.token_date = data["tokenDate"]
         session.obtained_at = data["obtainedAt"]
+        return session
+
+    @classmethod
+    def from_login_response(cls, response) -> "WebportalSession":
+        """
+        :param response: The portal's answer to a Google sign-in, whose fields are named
+            differently from the old login's
+        :returns: WebportalSession object
+        :raises LoginError: If it isn't a successful login response
+        """
+        fields = parse_login_response(response)
+        session = cls.__new__(cls)
+        session.raw_response = session.regdata = fields
+        session.institute = fields.get("label", "")
+        session.instituteid = fields["value"]
+        session.memberid = fields["memberid"]
+        session.userid = fields.get("userid", "")
+        session.token = fields["token"]
+        session.expiry = token_expiry(session.token)
+        session.clientid = fields.get("clientid", "")
+        session.membertype = fields.get("membertype", "")
+        session.name = fields.get("name", "")
         return session
 
     def get_headers(self, date=None):
@@ -357,6 +380,31 @@ class Webportal:
         self.session = WebportalSession(resp['response'], self.clock.now_ist())
 
         return self.session
+
+    def google_login(self, timeout: float = 180) -> WebportalSession:
+        """
+        Signs in with Google in the browser, which needs the pyjiit userscript (see the
+        usage docs). Call it again when the session expires: if the browser is still
+        signed in to Google, that usually takes no clicks.
+
+        :param timeout: Seconds to wait for the sign-in
+        :returns: WebportalSession object (Also sets the internal session variable to this)
+        :raises LoginError: If the sign-in doesn't complete in time
+        """
+        self.session = WebportalSession.from_login_response(browser_login(timeout))
+        return self.session
+
+    @classmethod
+    def from_login_response(cls, response) -> "Webportal":
+        """
+        :param response: The portal's answer to generate-token-google-signin, as a dictionary
+            or JSON text, e.g. copied from the browser's developer tools
+        :returns: A logged in Webportal object
+        :raises LoginError: If it isn't a successful login response
+        """
+        portal = cls()
+        portal.session = WebportalSession.from_login_response(response)
+        return portal
 
     def get_captcha(self) -> Captcha:
         """
