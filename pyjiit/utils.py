@@ -1,4 +1,6 @@
+import base64
 import datetime
+import json
 import random
 import string
 
@@ -25,6 +27,17 @@ def get_random_char_seq(n: int) -> str:
 
     return ''.join(random.choices(charset, k=n))
 
-    
+
+def decode_jwt_payload(token: str) -> dict:
+    """Decode a JWT payload using URL-safe base64, restoring missing padding."""
+    parts = token.split(".")
+    if len(parts) < 2:
+        raise ValueError("malformed JWT")
+    payload = parts[1]
+    if len(payload) % 4 == 1:
+        raise ValueError("malformed JWT payload")
+    payload += "=" * (-len(payload) % 4)
+    decoded = base64.urlsafe_b64decode(payload)
+    return json.loads(decoded)
 
 
