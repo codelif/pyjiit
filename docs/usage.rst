@@ -94,8 +94,7 @@ Google asks for a click instead of signing in silently if
 
 The button is always on the page, so in those cases it's one click.
 
-The session is only kept in memory. Treat it like a password: whoever has it can use your portal
-account until it expires.
+pyjiit only keeps the session in memory, see `Saving a session`_ to reuse it in another run.
 
 Without the userscript
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -144,7 +143,8 @@ Saving a session
    A saved session is a credential: anyone who has it can use your account until it expires.
    Keep it in your system's keyring or in a file only you can read, and never commit or share it.
 
-A restored session still expires. When a call raises :code:`SessionExpired`, log in again.
+A restored session still expires. When a call raises :code:`SessionExpired`, log in again with
+:code:`google_login`.
 
 
 Changing the password

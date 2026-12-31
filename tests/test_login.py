@@ -10,7 +10,9 @@ from pyjiit import Webportal
 from pyjiit import login as login_module
 from pyjiit import wrapper
 from pyjiit.exceptions import LoginError
+from pyjiit.utils import IST
 from pyjiit.login import LoginReceiver, browser_login, parse_login_response, token_expiry
+from pyjiit.wrapper import WebportalSession
 from urllib.parse import parse_qs, urlsplit
 
 EXP = 1798700000
@@ -59,6 +61,26 @@ def test_portal_from_login_response(wrap):
     assert session.name == "TEST NAME"
     assert session.expiry == datetime.fromtimestamp(EXP)
     assert session.get_headers()["Authorization"] == f"Bearer {session.token}"
+
+
+def test_google_session_can_be_saved_and_restored():
+    now = datetime(2026, 12, 31, 10, 30, tzinfo=IST)
+    session = WebportalSession.from_login_response(login_response(), now)
+    saved = json.loads(json.dumps(session.to_dict()))
+
+    assert saved["username"] == "TEST NAME"
+    assert saved["enrollmentNo"] == "E1"
+    assert saved["tokenDate"] == "Thu Dec 31 2026 10:30:00 GMT+0530 (India Standard Time)"
+    assert saved["obtainedAt"] == int(now.timestamp() * 1000)
+    assert (saved["instituteId"], saved["memberId"]) == ("INST1", "MEM1")
+    assert WebportalSession.from_dict(saved).to_dict() == saved
+
+
+def test_saving_works_without_the_optional_fields():
+    fields = login_response()["response"]
+    needed = {key: fields[key] for key in ("token", "value", "memberid")}
+    saved = WebportalSession.from_login_response(needed).to_dict()
+    assert saved["name"] == saved["enrollmentNo"] == ""
 
 
 @pytest.mark.parametrize("response, message", [
@@ -134,6 +156,7 @@ def test_google_login_replaces_the_session(monkeypatch):
     portal = Webportal()
     first = portal.google_login(timeout=5)
     assert portal.session is first
+    assert first.to_dict()["username"] == "TEST NAME"
     assert portal.google_login(timeout=5) is portal.session is not first
 
 

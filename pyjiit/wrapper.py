@@ -170,26 +170,19 @@ class WebportalSession:
         return session
 
     @classmethod
-    def from_login_response(cls, response) -> "WebportalSession":
+    def from_login_response(cls, response, now: datetime = None) -> "WebportalSession":
         """
-        :param response: The portal's answer to a Google sign-in, whose fields are named
-            differently from the old login's
+        :param response: The portal's answer to a Google sign-in, which has the institute's
+            fields at the top level instead of in a list
+        :param now: When the login happened, in the portal's time (defaults to now)
         :returns: WebportalSession object
         :raises LoginError: If it isn't a successful login response
         """
         fields = parse_login_response(response)
-        session = cls.__new__(cls)
-        session.raw_response = session.regdata = fields
-        session.institute = fields.get("label", "")
-        session.instituteid = fields["value"]
-        session.memberid = fields["memberid"]
-        session.userid = fields.get("userid", "")
-        session.token = fields["token"]
-        session.expiry = token_expiry(session.token)
-        session.clientid = fields.get("clientid", "")
-        session.membertype = fields.get("membertype", "")
-        session.name = fields.get("name", "")
-        return session
+        token_expiry(fields["token"])  # a LoginError if it can't be read
+        optional = {"userid": "", "clientid": "", "membertype": "", "name": ""}
+        institute = {"label": fields.get("label", ""), "value": fields["value"]}
+        return cls({"regdata": {**optional, **fields, "institutelist": [institute]}}, now)
 
     def get_headers(self, date=None):
         """
@@ -391,7 +384,8 @@ class Webportal:
         :returns: WebportalSession object (Also sets the internal session variable to this)
         :raises LoginError: If the sign-in doesn't complete in time
         """
-        self.session = WebportalSession.from_login_response(browser_login(timeout))
+        response = browser_login(timeout)
+        self.session = WebportalSession.from_login_response(response, self.clock.now_ist())
         return self.session
 
     @classmethod
