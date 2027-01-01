@@ -769,3 +769,122 @@ class Webportal:
         payload = EncryptedPayload(payload_dict)
         resp = self.__hit("POST", API + ENDPOINT, json=payload, authenticated=True)
         return resp["response"]
+
+    @authenticated
+    def get_subject_daily_attendance(self, semester: Semester, subject_id: str,
+                                     subject_code: str, component_ids: list[str]):
+        """
+        :param semester: A Semester object
+        :param subject_id: The ``subjectid`` of a row from :meth:`get_attendance`
+        :param subject_code: The row's ``individualsubjectcode``, not its ``subjectcode``
+            (which is ``NAME(CODE)``)
+        :param component_ids: The row's non-empty ``Lsubjectcomponentid``,
+            ``Tsubjectcomponentid`` and ``Psubjectcomponentid`` values, or a subset of them
+        :returns: A dictionary with class by class attendance
+        :raises APIError: Raised for generic API error, or if the portal has no data
+        """
+        ENDPOINT = "/StudentClassAttendance/getstudentsubjectpersentage" # not a typo
+
+        payload = {
+            "instituteid": self.session.instituteid,
+            "subjectid": subject_id,
+            "registrationid": semester.registration_id,
+            "cmpidkey": [{"subjectcomponentid": c} for c in component_ids],
+            "subjectcode": subject_code,
+            "registrationcode": semester.registration_code
+        }
+        resp = self.__hit("POST", API+ENDPOINT, json=payload, authenticated=True)
+
+        return resp["response"]
+
+    @authenticated
+    def get_credits(self):
+        """
+        :returns: A dictionary with registered, earned and required credits
+        :raises APIError: Raised for generic API error
+        """
+        ENDPOINT = "/feedbackformcontroller/getCreadits" # not a typo
+
+        payload = {
+            "enrollmentNo": self.session.enrollmentno
+        }
+        resp = self.__hit("POST", API+ENDPOINT, json=payload, authenticated=True)
+
+        return resp["response"]
+
+    @authenticated
+    def get_hostel_allocation(self):
+        """
+        :returns: A dictionary with hostel allocation details
+        :raises APIError: Raised for generic API error, or if the portal has no data
+        """
+        ENDPOINT = "/myhostelallocationdetail/gethostelallocationdetail"
+
+        payload = {
+            "instituteid": self.session.instituteid
+        }
+        resp = self.__hit("POST", API+ENDPOINT, json=payload, authenticated=True)
+
+        return resp["response"]
+
+    @authenticated
+    def get_semesters_for_subject_choices(self):
+        """
+        :returns: A list of Semester objects for :meth:`get_subject_choices`
+        :raises APIError: Raised for generic API error, or if the portal has no data
+        """
+        ENDPOINT = "/studentchoiceprint/getsemestercodelist"
+
+        resp = self.__hit("POST", API+ENDPOINT, json={}, authenticated=True)
+
+        return [Semester.from_json(i) for i in resp["response"]["registrationcodelist"]]
+
+    @authenticated
+    def get_semesters_for_mooc(self):
+        """
+        :returns: A list of Semester objects for :meth:`get_mooc_status`
+        :raises APIError: Raised for generic API error, or if the portal has no data
+        """
+        ENDPOINT = "/moocsubjectstatus/getsemestercodelist"
+
+        payload = {
+            "instituteid": self.session.instituteid
+        }
+        resp = self.__hit("POST", API+ENDPOINT, json=payload, authenticated=True)
+
+        return [Semester.from_json(i) for i in resp["response"]]
+
+    @authenticated
+    def get_mooc_status(self, semester: Semester):
+        """
+        :param semester: A Semester object
+        :returns: A dictionary with the status of MOOC requests
+        :raises APIError: Raised for generic API error, or if the portal has no data
+        """
+        ENDPOINT = "/moocsubjectstatus/getsubjectstatus"
+
+        payload = {
+            "instituteid": self.session.instituteid,
+            "registrationid": semester.registration_id
+        }
+        resp = self.__hit("POST", API+ENDPOINT, json=payload, authenticated=True)
+
+        return resp["response"]
+
+    @authenticated
+    def get_marks_json(self, semester: Semester):
+        """
+        :param semester: A Semester object
+        :returns: The portal's marks data, with only one record per subject. For event
+            wise marks use :meth:`download_marks`
+        :raises APIError: Raised for generic API error
+        """
+        ENDPOINT = "/studentsexamview/getstudent-exammarks"
+
+        payload = {
+            "instituteid": self.session.instituteid,
+            "registrationid": semester.registration_id
+        }
+        resp = self.__hit("POST", API+ENDPOINT, json=payload, authenticated=True)
+
+        return resp["response"]
