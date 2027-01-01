@@ -6,7 +6,7 @@ from pyjiit.exam import ExamEvent
 from pyjiit.registration import Registrations
 from pyjiit.tokens import Captcha
 from pyjiit.default import CAPTCHA
-from pyjiit.utils import generate_date_seq
+from pyjiit.utils import decode_jwt_payload, generate_date_seq
 from pyjiit.exceptions import (
     APIError, LoginError, NotLoggedIn, SessionExpired, AccountAPIError,
     Forbidden, ServerUnavailable, ServerError, EmptyResponse, Malformed,
@@ -112,9 +112,7 @@ class WebportalSession:
         self.userid: str = self.regdata['userid']
 
         self.token: str = self.regdata['token']
-        claims = self.token.split(".")[1]
-        claims += "=" * (-len(claims) % 4)
-        expiry_timestamp = json.loads(base64.urlsafe_b64decode(claims))['exp']
+        expiry_timestamp = decode_jwt_payload(self.token)['exp']
         self.expiry = datetime.fromtimestamp(expiry_timestamp)
 
         self.clientid = self.regdata["clientid"]
